@@ -1,0 +1,64 @@
+name: Build LSPosed module
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # The ubuntu runner image already ships the Android SDK (platform 34, build-tools 34.0.0)
+      # with licenses accepted, so no setup-android / sdkmanager step is needed.
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Locate Gradle project
+        id: proj
+        run: |
+          # Works whether the project is at the repo root, in a subfolder,
+          # or the project .zip itself was committed to the repo.
+          f=$(find . -maxdepth 4 -name settings.gradle -not -path './.git/*' | head -n 1)
+          if [ -z "$f" ]; then
+            z=$(find . -maxdepth 3 -iname '*.zip' -not -path './.git/*' | head -n 1)
+            if [ -n "$z" ]; then
+              echo "settings.gradle not found, extracting $z"
+              mkdir -p _unzipped
+              unzip -q -o "$z" -d _unzipped
+              f=$(find _unzipped -maxdepth 4 -name settings.gradle | head -n 1)
+            fi
+          fi
+          if [ -z "$f" ]; then
+            echo "::error::settings.gradle not found anywhere in the repository. Repository layout:"
+            find . -maxdepth 3 -not -path './.git/*' | head -n 80
+            exit 1
+          fi
+          dir=$(dirname "$f")
+          echo "Gradle project directory: $dir"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build APK
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: gradle --no-daemon assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AssistiveDot-apk
+          path: ${{ steps.proj.outputs.dir }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
